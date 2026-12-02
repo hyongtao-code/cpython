@@ -250,7 +250,14 @@ class ThreadPoolExecutor(_base.Executor):
                 except queue.Empty:
                     break
                 if work_item is not None:
-                    work_item.future.set_exception(self.BROKEN(self._broken))
+                    try:
+                        work_item.future.set_exception(
+                            self.BROKEN(self._broken))
+                    except _base.InvalidStateError:
+                        # set_exception() fails if the future is cancelled:
+                        # ignore it and keep draining the queue, otherwise
+                        # the remaining futures would never be completed.
+                        pass
 
     def shutdown(self, wait=True, *, cancel_futures=False):
         with self._shutdown_lock:

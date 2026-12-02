@@ -115,6 +115,46 @@ class ThreadPoolExecutorTest(ThreadPoolMixin, ExecutorTest, BaseTestCase):
         # ident='third' is cancelled because it remained in the collection of futures
         self.assertListEqual(log, ["ident='first' started", "ident='first' stopped"])
 
+    def test_initializer_failed_with_cancelled_futures(self):
+        # When the initializer fails, the executor drains the work queue and
+        # marks every pending future as broken.  Invalidating a *cancelled*
+        # future raises InvalidStateError, which must not abort the drain:
+        # otherwise the futures queued behind it stay pending forever and
+        # result() blocks indefinitely.
+        init_started = threading.Event()
+        init_release = threading.Event()
+
+        def init():
+            init_started.set()
+            init_release.wait(support.LONG_TIMEOUT)
+            raise RuntimeError('error in initializer')
+
+        with self.assertLogs('concurrent.futures', 'CRITICAL'):
+            executor = self.executor_type(1, initializer=init)
+            try:
+                queued = [executor.submit(mul, i, 2) for i in range(5)]
+                self.assertTrue(init_started.wait(support.SHORT_TIMEOUT))
+
+                # Cancel the futures at the head of the queue: draining hits
+                # them before reaching the futures that are still pending.
+                self.assertTrue(queued[0].cancel())
+                self.assertTrue(queued[1].cancel())
+
+                init_release.set()
+
+                # Every future behind the cancelled ones must be broken, not
+                # left in the PENDING state.
+                for f in queued[2:]:
+                    with self.assertRaises(futures.BrokenExecutor):
+                        f.result(timeout=support.SHORT_TIMEOUT)
+
+                # ... and the drain must have emptied the queue instead of
+                # stopping at the first cancelled future.
+                self.assertEqual(executor._work_queue.qsize(), 0)
+            finally:
+                init_release.set()
+                executor.shutdown(wait=True)
+
 
 def setUpModule():
     setup_module()
