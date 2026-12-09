@@ -1487,6 +1487,18 @@ def getcallargs(func, /, *positional, **named):
     if ismethod(func) and func.__self__ is not None:
         # implicit 'self' (or 'cls' for classmethods) argument
         positional = (func.__self__,) + positional
+    # getfullargspec() does not report which arguments are positional-only
+    # (bpo-36751), so ask Signature for them: they must never be bound from
+    # 'named', and a matching keyword only reaches a '**kwargs' parameter.
+    try:
+        posonly_names = {
+            p.name for p in signature(func).parameters.values()
+            if p.kind is _POSITIONAL_ONLY
+        }
+    except (TypeError, ValueError):
+        # getfullargspec() already succeeded, so this should not happen.  Fall
+        # back to the previous behaviour rather than breaking the caller.
+        posonly_names = set()
     num_pos = len(positional)
     num_args = len(args)
     num_defaults = len(defaults) if defaults else 0
@@ -1499,7 +1511,18 @@ def getcallargs(func, /, *positional, **named):
     possible_kwargs = set(args + kwonlyargs)
     if varkw:
         arg2value[varkw] = {}
+    pos_only_param_in_kwargs = []
     for kw, value in named.items():
+        if kw in posonly_names:
+            # Positional-only: never bind it from a keyword.  The keyword
+            # may still reach '**kwargs' (even when the positional-only
+            # parameter itself was supplied positionally); otherwise the
+            # call is invalid.
+            if varkw:
+                arg2value[varkw][kw] = value
+            else:
+                pos_only_param_in_kwargs.append(kw)
+            continue
         if kw not in possible_kwargs:
             if not varkw:
                 raise TypeError("%s() got an unexpected keyword argument %r" %
@@ -1513,6 +1536,14 @@ def getcallargs(func, /, *positional, **named):
     if num_pos > num_args and not varargs:
         _too_many(f_name, args, kwonlyargs, varargs, num_defaults,
                    num_pos, arg2value)
+    if pos_only_param_in_kwargs:
+        # Leftover keywords naming positional-only arguments that could not
+        # be routed to a '**kwargs' parameter.  The interpreter reports this
+        # before any 'missing argument' error, so check it first.
+        raise TypeError(
+            "%s() got some positional-only arguments passed as "
+            "keyword arguments: %r" %
+            (f_name, ", ".join(pos_only_param_in_kwargs)))
     if num_pos < num_args:
         req = args[:num_args - num_defaults]
         for arg in req:

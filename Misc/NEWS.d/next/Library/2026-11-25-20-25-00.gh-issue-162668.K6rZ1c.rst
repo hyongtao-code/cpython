@@ -1,2 +1,3 @@
-Fix :meth:`inspect.Signature.bind` and :meth:`~inspect.Signature.bind_partial`
-when a keyword matches an omitted positional-only parameter.
+Fix :meth:`inspect.Signature.bind`, :meth:`~inspect.Signature.bind_partial`
+and :func:`inspect.getcallargs` when a keyword matches an omitted
+positional-only parameter.

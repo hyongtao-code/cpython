@@ -2414,6 +2414,57 @@ class TestGetcallargsFunctions(unittest.TestCase):
         self.assertEqualCallArgs(f, 'c=3, d=4')
         self.assertEqualCallArgs(f, 'd=4, c=3')
 
+    def test_positional_only(self):
+        # gh-162668: getcallargs() must honour positional-only parameters
+        # the same way the interpreter does.
+        f = self.makeCallable('a, b=1, /, c=2')
+        self.assertEqualCallArgs(f, '1')
+        self.assertEqualCallArgs(f, '1, 2')
+        self.assertEqualCallArgs(f, '1, 2, 3')
+        self.assertEqualCallArgs(f, '1, **{"c": 3}')
+        # 'a' and 'b' are positional-only: passing them by keyword is an
+        # error, and the message must match the interpreter's.
+        self.assertEqualException(f, 'a=1')
+        self.assertEqualException(f, 'b=2')
+        self.assertEqualException(f, '1, b=2')
+        self.assertEqualException(f, '1, a=2')
+
+        f = self.makeCallable('a, b=1, /')
+        self.assertEqualCallArgs(f, '1')
+        self.assertEqualCallArgs(f, '1, 2')
+        self.assertEqualException(f, 'a=1')
+        self.assertEqualException(f, '1, a=2')
+
+    def test_positional_only_varkw(self):
+        # A keyword matching a positional-only parameter is passed through to
+        # '**kwargs' when the parameter was already bound positionally.
+        f = self.makeCallable('a=0, /, **kw')
+        self.assertEqualCallArgs(f, '')
+        self.assertEqualCallArgs(f, '1')
+        self.assertEqualCallArgs(f, '1, a=2')
+        self.assertEqualCallArgs(f, 'b=2')
+        self.assertEqualCallArgs(f, '**{"a": 2}')
+
+        f = self.makeCallable('a, /, **kw')
+        self.assertEqualCallArgs(f, '1')
+        self.assertEqualCallArgs(f, '1, a=2')
+        self.assertEqualCallArgs(f, '1, b=2')
+        # 'a' is required and was not given positionally; the keyword must
+        # not silently satisfy it.
+        self.assertEqualException(f, 'a=1')
+        self.assertEqualException(f, 'b=2')
+
+    def test_positional_only_varkw_values(self):
+        # The positional value must be kept for the parameter while the
+        # matching keyword goes to '**kwargs' verbatim.  Use assertEqualCallArgs
+        # so subclasses that add an implicit 'self' are handled too.
+        f = self.makeCallable('a, /, **kw')
+        self.assertEqualCallArgs(f, '1, a=2')
+        self.assertEqualCallArgs(f, '1, **{"a": 2}')
+
+        f = self.makeCallable('a=0, /, **kw')
+        self.assertEqualCallArgs(f, 'a=2')
+
     def test_multiple_features(self):
         f = self.makeCallable('a, b=2, *f, **g')
         self.assertEqualCallArgs(f, '2, 3, 7')
