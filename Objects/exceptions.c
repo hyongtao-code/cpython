@@ -4176,8 +4176,18 @@ get_memory_error(int allow_allocation, PyObject *args, PyObject *kwds)
         self = state->memerrors_freelist;
         state->memerrors_freelist = (PyBaseExceptionObject *) self->dict;
         state->memerrors_numfree--;
+        /* MemoryError_dealloc() does not clear the remaining fields before
+         * pushing the object onto the freelist, so reset them all here.
+         * A stale 'suppress_context' is observable: it makes traceback
+         * drop the "During handling of the above exception..." link even
+         * though __context__ is set. */
         self->dict = NULL;
         self->args = (PyObject *)&_Py_SINGLETON(tuple_empty);
+        self->notes = NULL;
+        self->traceback = NULL;
+        self->context = NULL;
+        self->cause = NULL;
+        self->suppress_context = 0;
         _Py_NewReference((PyObject *)self);
         _PyObject_GC_TRACK(self);
     }

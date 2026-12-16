@@ -5,6 +5,7 @@ import os
 import sys
 import unittest
 import pickle
+import traceback
 import weakref
 import errno
 from codecs import BOM_UTF8
@@ -1982,6 +1983,48 @@ class ExceptionTests(unittest.TestCase):
                 pass
 
             gc_collect()
+
+    def test_memory_error_freelist_resets_state(self):
+        # A MemoryError taken from the freelist must not inherit any state
+        # from the object that previously occupied that slot.  Previously
+        # only 'dict' and 'args' were reset, so a stale '__suppress_context__'
+        # leaked out and made traceback drop the "During handling of the
+        # above exception..." link even though '__context__' was set.
+        exc = MemoryError("first")
+        exc.__suppress_context__ = True
+        exc.add_note("stale note")
+        del exc
+        gc_collect()
+
+        exc = MemoryError()
+        self.assertFalse(exc.__suppress_context__)
+        self.assertIsNone(exc.__cause__)
+        self.assertIsNone(exc.__context__)
+        self.assertIsNone(exc.__traceback__)
+        self.assertFalse(hasattr(exc, "__notes__"))
+        self.assertEqual(exc.args, ())
+        del exc
+
+        # End-to-end: the context link must survive traceback formatting.
+        for _ in range(4):
+            exc = MemoryError()
+            exc.__suppress_context__ = True
+            del exc
+        gc_collect()
+
+        def raise_memory_error():
+            raise MemoryError("out of memory")
+
+        try:
+            raise ValueError("trigger")
+        except ValueError:
+            try:
+                raise_memory_error()
+            except MemoryError as exc:
+                self.assertIsNotNone(exc.__context__)
+                self.assertFalse(exc.__suppress_context__)
+                tb = "".join(traceback.format_exception(exc))
+                self.assertIn("During handling of the above exception", tb)
 
     @unittest.skipIf(_testcapi is None, "requires _testcapi")
     def test_memory_error_in_subinterp(self):
